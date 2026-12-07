@@ -7,11 +7,13 @@ import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationChe
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationDetailUpdateRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationEssayRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationMetricRequest;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationScheduleRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationDetailResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplication;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationChecklistItem;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationEssay;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationMetric;
+import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationInterview;
 import com.jobdri.jobdri_api.domain.jobapplication.repository.JobApplicationRepository;
 import com.jobdri.jobdri_api.domain.user.entity.User;
 import com.jobdri.jobdri_api.domain.user.repository.UserRepository;
@@ -23,7 +25,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.IntStream;
 
 @Service
@@ -65,13 +70,14 @@ public class JobApplicationDetailService {
                 request.requirement(),
                 request.preferred(),
                 normalizeSkills(request.requiredSkills()),
-                request.deadlineAt(),
+                request.deadlineAt() == null ? application.getDeadlineAt() : request.deadlineAt(),
                 request.currentLabel(),
                 request.currentAt(),
                 request.memo(),
                 request.gpa(),
                 request.maxGpa()
         );
+        updateSchedule(application, request.schedule());
         application.replaceChecklistItems(toChecklistItems(application, request.checklistItems()));
         application.replaceMetrics(toMetrics(application, request.metrics()));
         application.replaceEssays(toEssays(application, request.essays()));
@@ -82,6 +88,47 @@ public class JobApplicationDetailService {
         jobApplicationRepository.flush();
         entityManager.clear();
         return JobApplicationDetailResponse.from(getOwnedApplication(validatedUser, jobApplicationId));
+    }
+
+    private void updateSchedule(JobApplication application, JobApplicationScheduleRequest schedule) {
+        if (schedule == null) {
+            return;
+        }
+        if (schedule.hasField("deadlineAt")) {
+            application.setDeadlineAt(schedule.getDeadlineAt());
+        }
+        if (schedule.hasField("appliedOn")) {
+            application.setAppliedOn(schedule.getAppliedOn());
+        }
+        if (schedule.hasField("resultAnnouncementOn")) {
+            application.setResultAnnouncementOn(schedule.getResultAnnouncementOn());
+        }
+        if (schedule.hasField("finalOutcome")) {
+            application.setFinalOutcome(schedule.getFinalOutcome());
+        }
+        if (!schedule.hasField("interviews")) {
+            return;
+        }
+        List<JobApplicationInterview> updated = new ArrayList<>();
+        Set<Long> seen = new HashSet<>();
+        for (var request : safeList(schedule.getInterviews())) {
+            JobApplicationInterview interview;
+            if (request.interviewId() == null) {
+                interview = JobApplicationInterview.create(application);
+            } else {
+                if (!seen.add(request.interviewId())) {
+                    throw new GeneralException(GeneralErrorCode.INVALID_PARAMETER, "면접 ID가 중복되었습니다.");
+                }
+                interview = application.getInterviews().stream()
+                        .filter(item -> item.getId().equals(request.interviewId()))
+                        .findFirst()
+                        .orElseThrow(() -> new GeneralException(GeneralErrorCode.INVALID_PARAMETER,
+                                "해당 공고에 속한 면접 ID가 아닙니다."));
+            }
+            interview.update(request.interviewOn(), request.interviewTime(), request.roundLabel());
+            updated.add(interview);
+        }
+        application.replaceInterviews(updated);
     }
 
     private JobApplication getOwnedApplication(User user, Long jobApplicationId) {

@@ -12,6 +12,9 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationOutcome;
 import java.util.List;
 
 @Getter
@@ -35,6 +38,7 @@ public class JobApplicationDetailResponse {
     private List<String> requiredSkills;
     private String postingUrl;
     private LocalDateTime deadlineAt;
+    private Schedule schedule;
     private JobApplicationStage stage;
     private int stageOrder;
     private String currentLabel;
@@ -68,6 +72,11 @@ public class JobApplicationDetailResponse {
                 .requiredSkills(List.copyOf(application.getRequiredSkills()))
                 .postingUrl(application.getPostingUrl())
                 .deadlineAt(application.getDeadlineAt())
+                .schedule(new Schedule(application.getDeadlineAt(), application.getAppliedOn(),
+                        application.getResultAnnouncementOn(), application.getFinalOutcome(),
+                        application.getInterviews().stream().map(interview -> new Interview(
+                                interview.getId(), interview.getInterviewOn(), interview.getInterviewTime(),
+                                interview.getRoundLabel())).toList()))
                 .stage(application.getStage())
                 .stageOrder(application.getStageOrder())
                 .currentLabel(application.getCurrentLabel())
@@ -84,6 +93,12 @@ public class JobApplicationDetailResponse {
                 .revision(application.getContentRevision())
                 .build();
     }
+
+    public record Schedule(LocalDateTime deadlineAt, LocalDate appliedOn,
+                           LocalDate resultAnnouncementOn, JobApplicationOutcome finalOutcome,
+                           List<Interview> interviews) {}
+
+    public record Interview(Long interviewId, LocalDate interviewOn, LocalTime interviewTime, String roundLabel) {}
 
     public record ChecklistItem(Long checklistItemId, String content, boolean completed, int displayOrder) {
         private static ChecklistItem from(com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationChecklistItem item) {

@@ -77,8 +77,22 @@ public record JobApplicationDetailUpdateRequest(
         Long expectedRevision,
 
         @Schema(description = "바꿀 단계. 현재 단계와 다르면 도착 열의 마지막으로 옮깁니다. 생략하면 단계를 유지합니다.")
-        JobApplicationStage stage
+        JobApplicationStage stage,
+
+        @Valid JobApplicationScheduleRequest schedule
 ) {
+    public JobApplicationDetailUpdateRequest(LocalDateTime lastKnownUpdatedAt, String companyName,
+            String postingName, String jobTitle, CompanySize companySize, Long detailClassificationId,
+            String task, String requirement, String preferred, List<String> requiredSkills,
+            LocalDateTime deadlineAt, String currentLabel, LocalDateTime currentAt, String memo,
+            BigDecimal gpa, BigDecimal maxGpa, List<JobApplicationChecklistItemRequest> checklistItems,
+            List<JobApplicationMetricRequest> metrics, List<JobApplicationEssayRequest> essays,
+            String postingUrl, Long expectedRevision, JobApplicationStage stage) {
+        this(lastKnownUpdatedAt, companyName, postingName, jobTitle, companySize, detailClassificationId,
+                task, requirement, preferred, requiredSkills, deadlineAt, currentLabel, currentAt, memo,
+                gpa, maxGpa, checklistItems, metrics, essays, postingUrl, expectedRevision, stage, null);
+    }
+
     public JobApplicationDetailUpdateRequest(LocalDateTime lastKnownUpdatedAt, String companyName, String
                 postingName, String jobTitle, CompanySize companySize, Long detailClassificationId, String
                 task, String requirement, String preferred, List<String> requiredSkills, LocalDateTime

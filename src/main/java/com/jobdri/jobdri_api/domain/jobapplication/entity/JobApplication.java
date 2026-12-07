@@ -34,6 +34,7 @@ import lombok.NoArgsConstructor;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -119,6 +120,44 @@ public class JobApplication extends BaseEntity {
     }
 
     private LocalDateTime deadlineAt;
+    private LocalDate appliedOn;
+    private LocalDate resultAnnouncementOn;
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20) default 'PENDING'")
+    @Builder.Default
+    private JobApplicationOutcome finalOutcome = JobApplicationOutcome.PENDING;
+
+    @OneToMany(mappedBy = "jobApplication", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("id ASC")
+    @Builder.Default
+    private List<JobApplicationInterview> interviews = new ArrayList<>();
+
+    public void setDeadlineAt(LocalDateTime deadlineAt) {
+        this.deadlineAt = deadlineAt;
+    }
+
+    public void setAppliedOn(LocalDate appliedOn) {
+        this.appliedOn = appliedOn;
+    }
+
+    public void setResultAnnouncementOn(LocalDate resultAnnouncementOn) {
+        this.resultAnnouncementOn = resultAnnouncementOn;
+    }
+
+    public void setFinalOutcome(JobApplicationOutcome finalOutcome) {
+        this.finalOutcome = finalOutcome == null ? JobApplicationOutcome.PENDING : finalOutcome;
+    }
+
+    public void replaceInterviews(List<JobApplicationInterview> updated) {
+        interviews.removeIf(interview -> !updated.contains(interview));
+        for (JobApplicationInterview interview : updated) {
+            if (!interviews.contains(interview)) {
+                interviews.add(interview);
+            }
+        }
+    }
+
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)

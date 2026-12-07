@@ -41,6 +41,7 @@ class JobApplicationControllerTest {
 
     @Autowired MockMvc mockMvc;
     @Autowired EntityManager entityManager;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactionManager;
     @Autowired ObjectMapper objectMapper;
     @Autowired UserRepository userRepository;
     @Autowired com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationService applications;
@@ -473,6 +474,159 @@ class JobApplicationControllerTest {
                         .with(user(new UserDetailsImpl(owner))))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("JOB_APPLICATION_4041"));
+    }
+
+    @Test
+    @DisplayName("단계별 일정은 재조회·부분 수정·단계 왕복 후 유지되고 면접 ID별 수정과 삭제를 지원한다")
+    void savesStructuredSchedulesAndPreservesOmittedFields() throws Exception {
+        User owner = saveUser();
+        var card = applications.create(owner,
+                new com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationCreateRequest(
+                        "기업", "공고", "직무", null, null, null, null, null, null,
+                        java.time.LocalDateTime.of(2026, 12, 20, 18, 0), null, "기존 라벨",
+                        java.time.LocalDateTime.of(2026, 12, 10, 12, 0)));
+        long id = card.getJobApplicationId();
+        var initial = readScheduleDetail(owner, id);
+        assertThat(initial.path("schedule").path("finalOutcome").asText()).isEqualTo("PENDING");
+        var saved = saveSchedule(owner, id, initial.path("revision").asLong(), """
+                {"appliedOn":"2026-12-07","resultAnnouncementOn":"2026-12-30",
+                 "interviews":[
+                   {"interviewOn":"2026-12-10","interviewTime":"14:30:00","roundLabel":"1차"},
+                   {"interviewOn":"2026-12-15","roundLabel":"최종"}]}
+                """);
+        var schedule = saved.path("schedule");
+        assertThat(schedule.path("deadlineAt").asText()).isEqualTo("2026-12-20T18:00:00");
+        assertThat(schedule.path("appliedOn").asText()).isEqualTo("2026-12-07");
+        assertThat(schedule.path("resultAnnouncementOn").asText()).isEqualTo("2026-12-30");
+        assertThat(schedule.path("interviews").size()).isEqualTo(2);
+        assertThat(schedule.path("interviews").get(0).path("interviewTime").asText()).isEqualTo("14:30:00");
+        assertThat(schedule.path("interviews").get(1).path("interviewTime").isNull()).isTrue();
+        long firstId = schedule.path("interviews").get(0).path("interviewId").asLong();
+        long secondId = schedule.path("interviews").get(1).path("interviewId").asLong();
+
+        var passed = saveSchedule(owner, id, saved.path("revision").asLong(), """
+                {"finalOutcome":"PASSED"}
+                """);
+        assertThat(passed.path("schedule").path("resultAnnouncementOn")).isEqualTo(schedule.path("resultAnnouncementOn"));
+        assertThat(passed.path("schedule").path("interviews")).isEqualTo(schedule.path("interviews"));
+
+        var updated = saveSchedule(owner, id, passed.path("revision").asLong(), """
+                {"interviews":[
+                  {"interviewId":%d,"interviewOn":"2026-12-11","roundLabel":"직무"},
+                  {"interviewId":%d,"interviewOn":"2026-12-15","roundLabel":"최종"}]}
+                """.formatted(firstId, secondId));
+        assertThat(updated.path("schedule").path("interviews").get(0).path("interviewId").asLong()).isEqualTo(firstId);
+        assertThat(updated.path("schedule").path("interviews").get(0).path("interviewOn").asText()).isEqualTo("2026-12-11");
+        var deleted = saveSchedule(owner, id, updated.path("revision").asLong(), """
+                {"interviews":[{"interviewId":%d,"interviewOn":"2026-12-15","roundLabel":"최종"}]}
+                """.formatted(secondId));
+        assertThat(deleted.path("schedule").path("interviews").size()).isEqualTo(1);
+        assertThat(deleted.path("schedule").path("interviews").get(0).path("interviewId").asLong()).isEqualTo(secondId);
+
+        var moveBody = objectMapper.createObjectNode().put("companyName", "기업").put("postingName", "공고")
+                .put("jobTitle", "직무").put("memo", "단계 왕복");
+        var latest = deleted;
+        for (String stage : java.util.List.of("INTERVIEW", "COMPLETED", "PLANNED")) {
+            moveBody.put("expectedRevision", latest.path("revision").asLong()).put("stage", stage);
+            mockMvc.perform(put("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner)))
+                            .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(moveBody)))
+                    .andExpect(status().isOk());
+            latest = readScheduleDetail(owner, id);
+            assertThat(latest.path("stage").asText()).isEqualTo(stage);
+            assertThat(latest.path("schedule")).isEqualTo(deleted.path("schedule"));
+        }
+
+        var cleared = saveSchedule(owner, id, latest.path("revision").asLong(), """
+                {"deadlineAt":null,"appliedOn":null,"resultAnnouncementOn":null,
+                 "finalOutcome":null,"interviews":[]}
+                """);
+        assertThat(cleared.path("schedule").path("deadlineAt").isNull()).isTrue();
+        assertThat(cleared.path("schedule").path("appliedOn").isNull()).isTrue();
+        assertThat(cleared.path("schedule").path("resultAnnouncementOn").isNull()).isTrue();
+        assertThat(cleared.path("schedule").path("finalOutcome").asText()).isEqualTo("PENDING");
+        assertThat(cleared.path("schedule").path("interviews").isEmpty()).isTrue();
+        var beforeDelete = saveSchedule(owner, id, cleared.path("revision").asLong(),
+                "{\"interviews\":[{\"interviewOn\":\"2026-12-20\"}]}");
+        long cascadeId = beforeDelete.path("schedule").path("interviews").get(0).path("interviewId").asLong();
+        mockMvc.perform(delete("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isOk());
+        entityManager.flush();
+        entityManager.clear();
+        assertThat(entityManager.find(
+                com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationInterview.class, cascadeId)).isNull();
+    }
+
+    @Test
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.NOT_SUPPORTED)
+    @DisplayName("잘못된 면접 입력·다른 공고 면접 ID·오래된 revision과 타인 일정 수정을 거절한다")
+    void rejectsInvalidScheduleAndCrossApplicationInterview() throws Exception {
+        User owner = saveUser();
+        User other = saveUser();
+        var card = applications.create(owner,
+                new com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationCreateRequest(
+                        "기업", "공고", "직무", null, null, null, null, null, null, null, null, null, null));
+        var otherCard = applications.create(other,
+                new com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationCreateRequest(
+                        "기업", "타인 공고", "직무", null, null, null, null, null, null, null, null, null, null));
+        var otherSaved = saveSchedule(other, otherCard.getJobApplicationId(), 0, """
+                {"interviews":[{"interviewOn":"2026-12-10"}]}
+                """);
+        long foreignId = otherSaved.path("schedule").path("interviews").get(0).path("interviewId").asLong();
+        var current = saveSchedule(owner, card.getJobApplicationId(), 0, """
+                {"appliedOn":"2026-12-07","interviews":[{"interviewOn":"2026-12-11"}]}
+                """);
+        long ownId = current.path("schedule").path("interviews").get(0).path("interviewId").asLong();
+        for (String schedule : java.util.List.of(
+                "{\"interviews\":[{}]}",
+                "{\"interviews\":[null]}",
+                "{\"finalOutcome\":\"UNKNOWN\"}",
+                "{\"appliedOn\":\"2026-02-30\"}",
+                "{\"interviews\":[{\"interviewOn\":\"2026-12-12\",\"interviewTime\":\"25:00:00\"}]}",
+                "{\"interviews\":[{\"interviewId\":%d,\"interviewOn\":\"2026-12-10\"}]}".formatted(foreignId),
+                "{\"interviews\":[{\"interviewId\":%d,\"interviewOn\":\"2026-12-10\"},{\"interviewId\":%d,\"interviewOn\":\"2026-12-12\"}]}".formatted(ownId, ownId))) {
+            var body = objectMapper.createObjectNode().put("companyName", "기업").put("postingName", "공고")
+                    .put("jobTitle", "직무").put("expectedRevision", current.path("revision").asLong());
+            body.set("schedule", objectMapper.readTree(schedule));
+            mockMvc.perform(put("/api/job-applications/{id}", card.getJobApplicationId())
+                            .with(user(new UserDetailsImpl(owner))).contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(body)))
+                    .andExpect(status().isBadRequest());
+            assertThat(readScheduleDetail(owner, card.getJobApplicationId())).isEqualTo(current);
+        }
+        var stale = objectMapper.createObjectNode().put("companyName", "기업").put("postingName", "공고")
+                .put("jobTitle", "직무").put("expectedRevision", 0).put("memo", "충돌");
+        stale.set("schedule", objectMapper.readTree("{\"appliedOn\":null}"));
+        mockMvc.perform(put("/api/job-applications/{id}", card.getJobApplicationId())
+                        .with(user(new UserDetailsImpl(owner))).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(stale)))
+                .andExpect(status().isConflict());
+        assertThat(readScheduleDetail(owner, card.getJobApplicationId())).isEqualTo(current);
+        stale.put("expectedRevision", current.path("revision").asLong());
+        mockMvc.perform(put("/api/job-applications/{id}", card.getJobApplicationId())
+                        .with(user(new UserDetailsImpl(other))).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(stale)))
+                .andExpect(status().isForbidden());
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode saveSchedule(User owner, long id, long revision, String schedule)
+            throws Exception {
+        var body = objectMapper.createObjectNode().put("companyName", "기업").put("postingName", "공고")
+                .put("jobTitle", "직무").put("expectedRevision", revision).put("memo", "일정 메모");
+        body.set("schedule", objectMapper.readTree(schedule));
+        mockMvc.perform(put("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner)))
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(body)))
+                .andExpect(status().isOk());
+        return readScheduleDetail(owner, id);
+    }
+
+    private com.fasterxml.jackson.databind.JsonNode readScheduleDetail(User owner, long id) throws Exception {
+        new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+            entityManager.flush();
+            entityManager.clear();
+        });
+        var response = mockMvc.perform(get("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isOk()).andReturn();
+        return objectMapper.readTree(response.getResponse().getContentAsString()).path("result");
     }
 
     private User saveUser() {
