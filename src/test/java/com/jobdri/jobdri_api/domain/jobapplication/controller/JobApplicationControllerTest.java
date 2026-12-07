@@ -190,7 +190,7 @@ class JobApplicationControllerTest {
                         "기업", "공고", "직무", null, null, null, null, null, null, null, null, null, null));
         mockMvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.result.sort").value("MANUAL"))
+                .andExpect(jsonPath("$.result.sort").value("CREATED_ASC"))
                 .andExpect(jsonPath("$.result.columns.length()").value(4))
                 .andExpect(jsonPath("$.result.columns[0].count").value(1));
         mockMvc.perform(patch("/api/job-applications/{id}/position", card.getJobApplicationId())

@@ -135,8 +135,8 @@ class JobApplicationFavoriteControllerTest {
                         .param("stage", "DOCUMENT"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result.columns[*].count", contains(0, 4, 0, 0)))
-                .andExpect(jsonPath("$.result.columns[1].cards[1].jobApplicationId").value(ordinary))
-                .andExpect(jsonPath("$.result.columns[1].cards[1].favorite").value(false));
+                .andExpect(jsonPath("$.result.columns[1].cards[2].jobApplicationId").value(ordinary))
+                .andExpect(jsonPath("$.result.columns[1].cards[2].favorite").value(false));
 
         mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner)))
                         .param("favoritesOnly", "true").param("query", " SPRING ").param("sort", "CREATED_DESC"))

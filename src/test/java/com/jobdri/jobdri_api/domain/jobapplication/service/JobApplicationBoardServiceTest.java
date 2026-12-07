@@ -110,7 +110,7 @@ class JobApplicationBoardServiceTest {
         var descending = board.getBoard(owner, "", JobApplicationSort.CREATED_DESC);
         var filtered = board.getBoard(owner, " SORT ", JobApplicationSort.CREATED_ASC, true);
         var empty = board.getBoard(owner, "missing", JobApplicationSort.CREATED_ASC, true);
-        var manual = board.getBoard(owner, "", null);
+        var manual = board.getBoard(owner, "", JobApplicationSort.MANUAL);
         assertThat(ascending.sort()).isEqualTo(JobApplicationSort.CREATED_ASC);
         assertThat(manual.sort()).isEqualTo(JobApplicationSort.MANUAL);
         for (var entry : expected.entrySet()) {
@@ -216,7 +216,7 @@ class JobApplicationBoardServiceTest {
             assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
             start.countDown();
             for (Future<Void> future : futures) future.get(20, TimeUnit.SECONDS);
-            var result = board.getBoard(user, "", null);
+            var result = board.getBoard(user, "", JobApplicationSort.MANUAL);
             assertContiguous(result);
             assertThat(result.columns().stream().flatMap(column -> column.cards().stream()).toList())
                     .hasSize(3).extracting(JobApplicationCardResponse::jobApplicationId).doesNotHaveDuplicates();

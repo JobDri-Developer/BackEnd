@@ -183,6 +183,170 @@ class JobApplicationScheduleControllerTest {
         }
     }
 
+    @Test
+    void sortModesCombineSearchFavoritesAndStageWithoutChangingCountsOrStoredOrder() throws Exception {
+        User owner = owner();
+        var idsByStage = new java.util.EnumMap<JobApplicationStage, List<Long>>(JobApplicationStage.class);
+        var storedOrders = new java.util.HashMap<Long, Integer>();
+        for (var stage : JobApplicationStage.values()) {
+            long first = sortCard(owner, "다 공고", stage, LocalDate.of(2026, 12, 7), true);
+            long second = sortCard(owner, "가 공고", stage, LocalDate.of(2026, 12, 10), true);
+            long ordinary = sortCard(owner, "나 공고", stage, LocalDate.of(2026, 12, 8), false);
+            idsByStage.put(stage, List.of(first, second, ordinary));
+            for (long id : List.of(first, second, ordinary)) {
+                storedOrders.put(id, applications.findById(id).orElseThrow().getStageOrder());
+            }
+        }
+        sortCard(owner(), "가 타인", JobApplicationStage.DOCUMENT, LocalDate.of(2026, 12, 7), true);
+        long archived = sortCard(owner, "가 보관", JobApplicationStage.DOCUMENT, LocalDate.of(2026, 12, 7), true);
+        applications.findById(archived).orElseThrow().archive(LocalDate.of(2026, 12, 1).atStartOfDay());
+        long nonMatching = create(owner);
+        applications.findById(nonMatching).orElseThrow().setFavorite(true);
+        applications.findById(nonMatching).orElseThrow().moveTo(JobApplicationStage.DOCUMENT, 99);
+        em.flush();
+        em.clear();
+
+        for (var sort : List.of(JobApplicationSort.CREATED_ASC, JobApplicationSort.CREATED_DESC,
+                JobApplicationSort.NAME_ASC, JobApplicationSort.SCHEDULE_ASC)) {
+            for (var stage : JobApplicationStage.values()) {
+                var response = mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner)))
+                                .param("sort", sort.name()).param("stage", stage.name())
+                                .param("favoritesOnly", "true").param("query", " 나 기업 "))
+                        .andExpect(status().isOk()).andExpect(jsonPath("$.result.sort").value(sort.name()))
+                        .andReturn();
+                var columns = mapper.readTree(response.getResponse().getContentAsString()).path("result").path("columns");
+                assertThat(columns.size()).isEqualTo(4);
+                for (var columnStage : JobApplicationStage.values()) {
+                    var column = columns.get(columnStage.ordinal());
+                    assertThat(column.path("stage").asText()).isEqualTo(columnStage.name());
+                    assertThat(column.path("count").asInt()).isEqualTo(columnStage == stage ? 2 : 0);
+                    assertThat(column.path("cards").size()).isEqualTo(column.path("count").asInt());
+                }
+                var ids = idsByStage.get(stage);
+                var expected = sort == JobApplicationSort.NAME_ASC || sort == JobApplicationSort.CREATED_DESC
+                        ? List.of(ids.get(1), ids.get(0)) : List.of(ids.get(0), ids.get(1));
+                assertThat(columns.get(stage.ordinal()).path("cards").findValues("jobApplicationId")
+                        .stream().map(JsonNode::asLong).toList()).isEqualTo(expected);
+            }
+            mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner)))
+                            .param("sort", sort.name()).param("favoritesOnly", "true").param("query", "나 기업"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.columns[*].count", org.hamcrest.Matchers.contains(2, 2, 2, 2)));
+            var withoutFavorites = mvc.perform(get("/api/job-applications/board")
+                            .with(user(new UserDetailsImpl(owner))).param("sort", sort.name())
+                            .param("stage", "DOCUMENT").param("query", "나 기업"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.columns[*].count", org.hamcrest.Matchers.contains(0, 3, 0, 0)))
+                    .andReturn();
+            assertThat(mapper.readTree(withoutFavorites.getResponse().getContentAsString()).path("result")
+                    .path("columns").get(1).path("cards").findValues("jobApplicationId")
+                    .stream().map(JsonNode::asLong).toList()).contains(idsByStage.get(JobApplicationStage.DOCUMENT).get(2));
+            mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner)))
+                            .param("sort", sort.name()).param("stage", "DOCUMENT")
+                            .param("favoritesOnly", "true").param("query", "없는 검색"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.result.columns[*].count", org.hamcrest.Matchers.contains(0, 0, 0, 0)));
+        }
+        storedOrders.forEach((id, order) ->
+                assertThat(applications.findById(id).orElseThrow().getStageOrder()).isEqualTo(order));
+    }
+
+    @Test
+    void scheduleSortGroupsFutureThenRecentPastThenMissingAndUsesStageSpecificDates() throws Exception {
+        User owner = owner();
+        var expected = new java.util.EnumMap<JobApplicationStage, List<Long>>(JobApplicationStage.class);
+        for (var stage : JobApplicationStage.values()) {
+            long missing = sortCard(owner, "미정", stage, null, false);
+            long old = sortCard(owner, "오래된 과거", stage, LocalDate.of(2026, 12, 1), false);
+            long recent = sortCard(owner, "최근 과거", stage, LocalDate.of(2026, 12, 6), false);
+            long later = sortCard(owner, "미래", stage, LocalDate.of(2026, 12, 10), false);
+            long todayFirst = sortCard(owner, "오늘 첫번째", stage, LocalDate.of(2026, 12, 7), false);
+            long todaySecond = sortCard(owner, "오늘 두번째", stage, LocalDate.of(2026, 12, 7), false);
+            if (stage == JobApplicationStage.INTERVIEW) {
+                var card = applications.findById(later).orElseThrow();
+                var pastInterview = JobApplicationInterview.create(card);
+                pastInterview.update(LocalDate.of(2026, 12, 5), null, "지난 면접");
+                card.getInterviews().add(pastInterview);
+            }
+            expected.put(stage, List.of(todayFirst, todaySecond, later, recent, old, missing));
+        }
+        em.flush();
+        em.clear();
+        var response = mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner)))
+                        .param("sort", "SCHEDULE_ASC"))
+                .andExpect(status().isOk()).andReturn();
+        var columns = mapper.readTree(response.getResponse().getContentAsString()).path("result").path("columns");
+        for (var stage : JobApplicationStage.values()) {
+            assertThat(columns.get(stage.ordinal()).path("cards").findValues("jobApplicationId")
+                    .stream().map(JsonNode::asLong).toList()).isEqualTo(expected.get(stage));
+        }
+        long changedId = expected.get(JobApplicationStage.PLANNED).get(2);
+        var current = detail(owner, changedId);
+        save(owner, changedId, current.path("revision").asLong(), null,
+                "{\"deadlineAt\":\"2026-12-05T18:00:00\"}");
+        var refreshed = board.getBoard(owner, "", JobApplicationSort.SCHEDULE_ASC);
+        var original = expected.get(JobApplicationStage.PLANNED);
+        assertThat(refreshed.columns().getFirst().cards().stream().map(card -> card.jobApplicationId()).toList())
+                .containsExactly(original.get(0), original.get(1), original.get(3), changedId,
+                        original.get(4), original.get(5));
+        assertThat(refreshed.columns().getFirst().cards().get(3).scheduleBadge().date()).isEqualTo("2026-12-05");
+    }
+
+    @Test
+    void nameSortUsesCompanyForBlankNamesAndDefaultIsCreationOrderInsteadOfManualOrder() throws Exception {
+        User owner = owner();
+        long first = sortCard(owner, "다 공고", JobApplicationStage.PLANNED, null, false);
+        long blank = sortCard(owner, "임시", JobApplicationStage.PLANNED, null, false);
+        long named = sortCard(owner, "가 공고", JobApplicationStage.PLANNED, null, false);
+        long tied = sortCard(owner, "가 공고", JobApplicationStage.PLANNED, null, false);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                applications.findById(blank).orElseThrow(), "postingName", " ");
+        applications.findById(first).orElseThrow().moveTo(JobApplicationStage.PLANNED, 9);
+        applications.findById(blank).orElseThrow().moveTo(JobApplicationStage.PLANNED, 8);
+        applications.findById(named).orElseThrow().moveTo(JobApplicationStage.PLANNED, 0);
+        applications.findById(tied).orElseThrow().moveTo(JobApplicationStage.PLANNED, 1);
+        em.flush();
+        em.clear();
+        var namedResult = board.getBoard(owner, "", JobApplicationSort.NAME_ASC);
+        assertThat(namedResult.columns().getFirst().cards().stream().map(card -> card.jobApplicationId()).toList())
+                .containsExactly(named, tied, blank, first);
+        var defaultResult = board.getBoard(owner, "", null);
+        assertThat(defaultResult.sort()).isEqualTo(JobApplicationSort.CREATED_ASC);
+        assertThat(defaultResult.columns().getFirst().cards().stream().map(card -> card.jobApplicationId()).toList())
+                .containsExactly(first, blank, named, tied);
+        mvc.perform(get("/api/job-applications/board").with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.sort").value("CREATED_ASC"))
+                .andExpect(jsonPath("$.result.columns[0].cards[0].jobApplicationId").value(first));
+        assertThat(board.getBoard(owner, "", JobApplicationSort.MANUAL).columns().getFirst().cards()
+                .stream().map(card -> card.jobApplicationId()).toList()).containsExactly(named, tied, blank, first);
+    }
+
+    private long sortCard(User owner, String title, JobApplicationStage stage, LocalDate date, boolean favorite)
+            throws Exception {
+        var body = mapper.createObjectNode().put("companyName", "나 기업")
+                .put("postingName", title).put("jobTitle", "개발자");
+        var response = mvc.perform(post("/api/job-applications").with(user(new UserDetailsImpl(owner)))
+                        .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body)))
+                .andExpect(status().isOk()).andReturn();
+        long id = mapper.readTree(response.getResponse().getContentAsString()).path("result").path("jobApplicationId").asLong();
+        var card = applications.findById(id).orElseThrow();
+        card.moveTo(stage, Math.toIntExact(id));
+        card.setFavorite(favorite);
+        switch (stage) {
+            case PLANNED -> card.setDeadlineAt(date == null ? null : date.atStartOfDay());
+            case DOCUMENT -> card.setAppliedOn(date);
+            case COMPLETED -> card.setResultAnnouncementOn(date);
+            case INTERVIEW -> {
+                if (date != null) {
+                    var interview = JobApplicationInterview.create(card);
+                    interview.update(date, null, "1차");
+                    card.getInterviews().add(interview);
+                }
+            }
+        }
+        return id;
+    }
+
     private User owner() {
         return users.save(User.signup("일정 사용자", "schedule-" + UUID.randomUUID() + "@example.com", "encoded"));
     }

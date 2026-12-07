@@ -5,6 +5,7 @@ import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationPos
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationSort;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationBoardResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationCardResponse;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationScheduleBadgeResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplication;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationStage;
 import com.jobdri.jobdri_api.domain.jobapplication.repository.JobApplicationEssayRepository;
@@ -19,6 +20,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Collator;
+import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -46,25 +49,34 @@ public class JobApplicationBoardService {
     public JobApplicationBoardResponse getBoard(User principal, String query, JobApplicationSort sort,
                                                 boolean favoritesOnly, JobApplicationStage selectedStage) {
         User user = userService.validateUser(principal);
-        JobApplicationSort effectiveSort = sort == null ? JobApplicationSort.MANUAL : sort;
+        JobApplicationSort effectiveSort = sort == null ? JobApplicationSort.CREATED_ASC : sort;
         List<JobApplication> cards = applications.findBoard(user.getId(), searchPattern(query), favoritesOnly, selectedStage);
         Map<Long, Long> counts = cards.isEmpty() ? Map.of() : essays.countActiveByUser(user.getId()).stream()
                 .collect(Collectors.toMap(JobApplicationEssayRepository.Count::getJobApplicationId,
                         JobApplicationEssayRepository.Count::getQuestionCount));
+        LocalDate today = schedulePolicy.today();
+        Map<Long, JobApplicationScheduleBadgeResponse> badges = cards.stream().collect(
+                Collectors.toMap(JobApplication::getId, card -> schedulePolicy.badge(card, today)));
         Comparator<JobApplication> comparator = switch (effectiveSort) {
             case CREATED_ASC -> Comparator.comparing(JobApplication::getCreatedAt)
                     .thenComparing(JobApplication::getId);
             case CREATED_DESC -> Comparator.comparing(JobApplication::getCreatedAt).reversed()
                     .thenComparing(JobApplication::getId, Comparator.reverseOrder());
             case MANUAL -> Comparator.comparingInt(JobApplication::getStageOrder).thenComparing(JobApplication::getId);
+            case NAME_ASC -> Comparator.comparing(JobApplicationBoardService::displayTitle,
+                            Collator.getInstance(Locale.KOREAN))
+                    .thenComparing(JobApplication::getId);
+            case SCHEDULE_ASC -> Comparator.<JobApplication>comparingInt(
+                            card -> scheduleGroup(badges.get(card.getId()).date(), today))
+                    .thenComparingLong(card -> scheduleDateKey(badges.get(card.getId()).date(), today))
+                    .thenComparing(JobApplication::getId);
         };
-        java.time.LocalDate today = schedulePolicy.today();
         List<JobApplicationBoardResponse.Column> columns = Arrays.stream(JobApplicationStage.values())
                 .map(stage -> {
                     List<JobApplicationCardResponse> items = cards.stream()
                             .filter(card -> card.getStage() == stage).sorted(comparator)
                             .map(card -> JobApplicationCardResponse.from(card, counts.getOrDefault(card.getId(), 0L),
-                                    schedulePolicy.badge(card, today)))
+                                    badges.get(card.getId())))
                             .toList();
                     return new JobApplicationBoardResponse.Column(stage, items.size(), items);
                 }).toList();
@@ -143,6 +155,25 @@ public class JobApplicationBoardService {
         for (int i = 0; i < cards.size(); i++) {
             cards.get(i).moveTo(stage, i);
         }
+    }
+
+    private static String displayTitle(JobApplication card) {
+        String name = card.getPostingName();
+        return name == null || name.isBlank() ? card.getCompanyName().strip() : name.strip();
+    }
+
+    private static int scheduleGroup(LocalDate date, LocalDate today) {
+        if (date == null) {
+            return 2;
+        }
+        return date.isBefore(today) ? 1 : 0;
+    }
+
+    private static long scheduleDateKey(LocalDate date, LocalDate today) {
+        if (date == null) {
+            return 0;
+        }
+        return date.isBefore(today) ? -date.toEpochDay() : date.toEpochDay();
     }
 
     private static String searchPattern(String query) {
