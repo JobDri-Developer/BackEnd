@@ -204,10 +204,14 @@ class JobApplicationScheduleControllerTest {
         if (schedule != null) {
             body.set("schedule", mapper.readTree(schedule));
         }
-        mvc.perform(put("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner)))
+        var response = mvc.perform(put("/api/job-applications/{id}", id).with(user(new UserDetailsImpl(owner)))
                         .contentType(MediaType.APPLICATION_JSON).content(mapper.writeValueAsString(body)))
-                .andExpect(status().isOk());
-        return detail(owner, id);
+                .andExpect(status().isOk()).andReturn();
+        var saved = mapper.readTree(response.getResponse().getContentAsString()).path("result");
+        var found = detail(owner, id);
+        assertThat(saved.path("scheduleBadge")).isEqualTo(found.path("scheduleBadge"));
+        assertThat(saved.path("revision")).isEqualTo(found.path("revision"));
+        return found;
     }
 
     private JsonNode move(User owner, long id, String stage) throws Exception {

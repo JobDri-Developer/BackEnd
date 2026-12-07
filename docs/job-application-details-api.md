@@ -131,9 +131,19 @@ DOCUMENT로 진입하면서 null을 전달한 경우에는 빈 날짜 자동 기
 revision이 1 증가한다. 상세 PUT은 날짜 자동 기록을 포함해 전체 요청에서 revision이 1 증가한다.
 다른 단계의 일정·결과는 보존하며, 날짜 경과로 단계를 자동 변경하지 않는다.
 
-단계 이동 토스트의 되돌리기는 이동 응답/최신 GET의 revision을 사용한 상세 PUT으로 처리할 수
-있다. 이전 stage와 변경 전 appliedOn을 함께 전달한다. 이동 전 날짜가 없었다면
-`schedule.appliedOn: null`을 전달한다. 이후 다른 편집이 있었다면 409로 충돌 처리한다.
+단계 이동 토스트의 되돌리기는 이동 응답의 revision을 expectedRevision으로 고정한 상세 PUT으로
+처리한다. 최신 GET의 revision으로 교체하지 않는다. 이전 stage와 변경 전 appliedOn을 함께
+전달하며, DOCUMENT 이외의 단계로 되돌릴 때 이동 전 날짜가 없었다면
+`schedule.appliedOn: null`을 전달한다. 이동 이후 중간 편집으로 revision이 변경됐다면 409가
+발생하고, 그 편집에서 저장한 appliedOn을 덮어쓰지 않는다.
+
+지원일이 없는 DOCUMENT 상태로 되돌릴 때는 단일 PUT으로 복원할 수 없다. DOCUMENT 진입 시
+`moveToEnd`가 `schedule.appliedOn: null`도 오늘 날짜로 자동 기록하기 때문이다. 먼저 이동
+응답에 고정한 expectedRevision으로 DOCUMENT 복귀를 PUT한다. 성공 응답에서 반환된 revision을
+사용해 같은 DOCUMENT 단계에서 `schedule.appliedOn: null`을 다시 PUT하여 날짜를 삭제한다.
+두 요청 사이에 다른 편집이 있으면 두 번째 요청도 409로 거절되며, 최신 GET revision으로 바꿔
+자동 재시도하지 않는다. DOCUMENT 이외의 단계 복원은 위의 단일 PUT 절차를 따른다.
+
 단순히 이전 단계로 다시 이동하는 동작은 일정을 보존하므로 실행 취소와 구분한다.
 
 상세 GET·PUT과 보드 카드 응답에 같은 `scheduleBadge`를 제공한다.
