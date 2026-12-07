@@ -41,10 +41,11 @@ public class JobApplicationDetailService {
     private final UserRepository userRepository;
     private final JobApplicationBoardService boardService;
     private final EntityManager entityManager;
+    private final JobApplicationSchedulePolicy schedulePolicy;
 
     public JobApplicationDetailResponse get(User user, Long jobApplicationId) {
         User validatedUser = userService.validateUser(user);
-        return JobApplicationDetailResponse.from(getOwnedApplication(validatedUser, jobApplicationId));
+        return toResponse(getOwnedApplication(validatedUser, jobApplicationId));
     }
 
     @Transactional
@@ -87,7 +88,11 @@ public class JobApplicationDetailService {
 
         jobApplicationRepository.flush();
         entityManager.clear();
-        return JobApplicationDetailResponse.from(getOwnedApplication(validatedUser, jobApplicationId));
+        return toResponse(getOwnedApplication(validatedUser, jobApplicationId));
+    }
+
+    private JobApplicationDetailResponse toResponse(JobApplication application) {
+        return JobApplicationDetailResponse.from(application, schedulePolicy.badge(application, schedulePolicy.today()));
     }
 
     private void updateSchedule(JobApplication application, JobApplicationScheduleRequest schedule) {

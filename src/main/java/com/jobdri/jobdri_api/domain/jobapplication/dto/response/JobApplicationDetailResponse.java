@@ -39,6 +39,7 @@ public class JobApplicationDetailResponse {
     private String postingUrl;
     private LocalDateTime deadlineAt;
     private Schedule schedule;
+    private JobApplicationScheduleBadgeResponse scheduleBadge;
     private JobApplicationStage stage;
     private int stageOrder;
     private String currentLabel;
@@ -54,7 +55,7 @@ public class JobApplicationDetailResponse {
     private LocalDateTime updatedAt;
     private long revision;
 
-    public static JobApplicationDetailResponse from(JobApplication application) {
+    public static JobApplicationDetailResponse from(JobApplication application, JobApplicationScheduleBadgeResponse badge) {
         return JobApplicationDetailResponse.builder()
                 .jobApplicationId(application.getId())
                 .sourceJobPostingId(application.getSourceJobPosting() == null ? null : application.getSourceJobPosting().getId())
@@ -71,6 +72,7 @@ public class JobApplicationDetailResponse {
                 .preferred(application.getPreferred())
                 .requiredSkills(List.copyOf(application.getRequiredSkills()))
                 .postingUrl(application.getPostingUrl())
+                .scheduleBadge(badge)
                 .deadlineAt(application.getDeadlineAt())
                 .schedule(new Schedule(application.getDeadlineAt(), application.getAppliedOn(),
                         application.getResultAnnouncementOn(), application.getFinalOutcome(),

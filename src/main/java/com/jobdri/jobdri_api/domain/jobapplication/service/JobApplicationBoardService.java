@@ -31,6 +31,7 @@ public class JobApplicationBoardService {
     private final UserService userService;
     private final UserRepository users;
     private final EntityManager entityManager;
+    private final JobApplicationSchedulePolicy schedulePolicy;
 
     public JobApplicationBoardResponse getBoard(User principal, String query, JobApplicationSort sort) {
         return getBoard(principal, query, sort, false);
@@ -57,11 +58,13 @@ public class JobApplicationBoardService {
                     .thenComparing(JobApplication::getId, Comparator.reverseOrder());
             case MANUAL -> Comparator.comparingInt(JobApplication::getStageOrder).thenComparing(JobApplication::getId);
         };
+        java.time.LocalDate today = schedulePolicy.today();
         List<JobApplicationBoardResponse.Column> columns = Arrays.stream(JobApplicationStage.values())
                 .map(stage -> {
                     List<JobApplicationCardResponse> items = cards.stream()
                             .filter(card -> card.getStage() == stage).sorted(comparator)
-                            .map(card -> JobApplicationCardResponse.from(card, counts.getOrDefault(card.getId(), 0L)))
+                            .map(card -> JobApplicationCardResponse.from(card, counts.getOrDefault(card.getId(), 0L),
+                                    schedulePolicy.badge(card, today)))
                             .toList();
                     return new JobApplicationBoardResponse.Column(stage, items.size(), items);
                 }).toList();
@@ -97,6 +100,9 @@ public class JobApplicationBoardService {
         if (request.targetIndex() > destination.size()) {
             throw new GeneralException(GeneralErrorCode.INVALID_PARAMETER, "targetIndex가 도착 열의 범위를 벗어났습니다.");
         }
+        if (schedulePolicy.initializeAppliedOn(card, target)) {
+            card.recordContentChange();
+        }
         if (source != target) {
             reorder(locked.stream().filter(item -> item.getStage() == source && !item.getId().equals(id)).toList(), source);
         }
@@ -128,6 +134,7 @@ public class JobApplicationBoardService {
                 .filter(item -> item.getStage() == target && !item.getId().equals(card.getId()))
                 .sorted(Comparator.comparingInt(JobApplication::getStageOrder).thenComparing(JobApplication::getId))
                 .toList());
+        schedulePolicy.initializeAppliedOn(card, target);
         destination.add(card);
         reorder(destination, target);
     }
