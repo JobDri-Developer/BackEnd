@@ -130,11 +130,16 @@ public class JobApplication extends BaseEntity {
 
     @OneToMany(mappedBy = "jobApplication", cascade = CascadeType.ALL, orphanRemoval = true)
     @OrderBy("id ASC")
+    @org.hibernate.annotations.BatchSize(size = 50)
     @Builder.Default
     private List<JobApplicationInterview> interviews = new ArrayList<>();
 
     public void setDeadlineAt(LocalDateTime deadlineAt) {
         this.deadlineAt = deadlineAt;
+    }
+
+    public void recordContentChange() {
+        this.contentRevision++;
     }
 
     public void setAppliedOn(LocalDate appliedOn) {
