@@ -83,3 +83,43 @@ DOCUMENT로 이동할 때 지원일이 비어 있으면 서울 기준 오늘 날
 다른 단계의 일정·결과는 삭제하지 않는다.
 
 상세 규칙과 되돌리기 요청 방식은 [상세 API](job-application-details-api.md)의 #403 항목을 따른다.
+
+## 기간 필터 (#405)
+
+`GET /api/job-applications/board`에 선택 `period`를 추가했다. 기간을 생략하면 일정 유무와
+관계없이 기존 검색·즐겨찾기·단계·정렬 조건만 적용한다.
+
+| period | 포함 날짜 |
+| --- | --- |
+| TODAY | 서울 기준 오늘 |
+| THIS_WEEK | 이번 주 월요일부터 일요일 |
+| LAST_WEEK | 지난주 월요일부터 일요일 |
+| NEXT_WEEK | 다음 주 월요일부터 일요일 |
+| CUSTOM | startDate부터 endDate까지, 양 끝 포함 |
+| UNSCHEDULED | 현재 단계의 대표 날짜가 없는 공고 |
+
+`startDate`·`endDate`는 ISO 날짜 YYYY-MM-DD이며 CUSTOM에서 모두 전달한다.
+시작일이 종료일보다 뒤면 두 날짜를 맞바꾸고 같은 날이면 하루 범위로 처리한다.
+CUSTOM 날짜 누락, 다른 기간에서 날짜 전달, period 없이 날짜만 전달, 알 수 없는 enum 및
+잘못된 날짜 형식은 400이다. 상대 기간으로 바꾸거나 필터를 해제할 때 직접 선택 날짜도 제거한다.
+
+날짜 기준은 #403 배지·#393 정렬과 동일하다. 지원예정은 서류 마감일, 서류지원은 지원 완료일,
+면접진행은 대표 면접일, 진행완료는 저장된 결과 발표일이다. 면접은 오늘 포함 미래 최소 날짜,
+모두 과거면 과거 최대 날짜를 선택하며 기간 내 면접이 하나라도 있는지를 검사하지 않는다.
+합격·불합격 공고도 저장된 발표일로 필터링한다. 다른 단계에 저장된 날짜는 현재 단계의
+일정 미정 여부에 영향을 주지 않는다.
+
+기간은 검색·즐겨찾기·단계와 AND로 적용하고 결과를 각 컬럼 안에서 정렬한다.
+count는 기간 필터까지 적용한 뒤 반환한 카드 수이며 빈 컬럼도 유지한다.
+stage는 기존 단일 단계 파라미터다. 조회는 stageOrder나 일정 데이터를 수정하지 않는다.
+
+예시 요청은 다음과 같다.
+
+```text
+GET /api/job-applications/board?period=THIS_WEEK&favoritesOnly=true&stage=INTERVIEW&sort=SCHEDULE_ASC&query=개발
+GET /api/job-applications/board?period=CUSTOM&startDate=2026-12-07&endDate=2026-12-13
+GET /api/job-applications/board?period=UNSCHEDULED&sort=NAME_ASC
+```
+
+기준은 [Figma 기간 필터](https://www.figma.com/design/WWLdnxNs9Gv4wpNWEFZI6z?node-id=443-2091)와
+[직접 선택](https://www.figma.com/design/WWLdnxNs9Gv4wpNWEFZI6z?node-id=497-3495)이다.

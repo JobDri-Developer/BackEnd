@@ -6,6 +6,7 @@ import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationFro
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationIngestRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationPositionRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationSort;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationPeriod;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationArchiveItemResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationBoardResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationDetailResponse;
@@ -27,6 +28,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,6 +40,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.time.LocalDate;
 
 @RestController
 @RequiredArgsConstructor
@@ -53,17 +57,21 @@ public class JobApplicationController {
     private final JobApplicationMockApplyService jobApplicationMockApplyService;
 
     /** Returns all four board columns, with cards restricted to the requested stage when supplied. */
-    @Operation(summary = "지원관리 칸반 조회", description = "활성 카드를 4개 열로 반환합니다. 검색, 즐겨찾기, 지원 단계 필터를 함께 적용할 수 있으며 count는 필터 적용 후 카드 수입니다. 기본 정렬은 CREATED_ASC(오래된 등록순)이며 CREATED_DESC·NAME_ASC·SCHEDULE_ASC를 지원합니다. 각 컬럼 안에서 정렬합니다.")
+    @Operation(summary = "지원관리 칸반 조회", description = "활성 카드를 4개 열로 반환합니다. 검색, 즐겨찾기, 지원 단계와 기간 필터를 함께 적용할 수 있으며 count는 필터 적용 후 카드 수입니다. 기본 정렬은 CREATED_ASC(오래된 등록순)이며 CREATED_DESC·NAME_ASC·SCHEDULE_ASC를 지원합니다. 각 컬럼 안에서 정렬합니다.")
     @GetMapping("/board")
     public ApiResponse<JobApplicationBoardResponse> board(
             @AuthenticationPrincipal UserDetailsImpl userDetails,
             @RequestParam(defaultValue = "") String query,
             @RequestParam(defaultValue = "CREATED_ASC") JobApplicationSort sort,
             @RequestParam(defaultValue = "false") boolean favoritesOnly,
-            @RequestParam(required = false) JobApplicationStage stage
+            @RequestParam(required = false) JobApplicationStage stage,
+            @RequestParam(required = false) JobApplicationPeriod period,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate endDate
     ) {
         return ApiResponse.onSuccess("지원관리 칸반 조회에 성공했습니다.",
-                jobApplicationBoardService.getBoard(validateAuthenticatedUser(userDetails), query, sort, favoritesOnly, stage));
+                jobApplicationBoardService.getBoard(validateAuthenticatedUser(userDetails), query, sort,
+                        favoritesOnly, stage, period, startDate, endDate));
     }
 
     @Operation(summary = "지원 카드 이동", description = "카드를 제거한 도착 열의 0 기반 targetIndex에 삽입합니다. 필터링된 화면의 인덱스가 아닌 전체 열 기준이며, 저장 후 전체 MANUAL 보드를 반환합니다.")

@@ -3,6 +3,7 @@ package com.jobdri.jobdri_api.domain.jobapplication.service;
 import com.jobdri.jobdri_api.domain.audit.annotation.AuditLogEvent;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationPositionRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationSort;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationPeriod;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationBoardResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationCardResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationScheduleBadgeResponse;
@@ -24,6 +25,7 @@ import java.text.Collator;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.function.Predicate;
 
 @Service
 @RequiredArgsConstructor
@@ -48,13 +50,24 @@ public class JobApplicationBoardService {
     /** Returns all columns with counts computed from the matching cards. A null stage includes every stage. */
     public JobApplicationBoardResponse getBoard(User principal, String query, JobApplicationSort sort,
                                                 boolean favoritesOnly, JobApplicationStage selectedStage) {
+        return getBoard(principal, query, sort, favoritesOnly, selectedStage, null, null, null);
+    }
+
+    /** Applies an optional period to the current-stage representative date before sorting and counting. */
+    public JobApplicationBoardResponse getBoard(User principal, String query, JobApplicationSort sort,
+                                                boolean favoritesOnly, JobApplicationStage selectedStage,
+                                                JobApplicationPeriod period, LocalDate startDate, LocalDate endDate) {
         User user = userService.validateUser(principal);
+        if (period == null && (startDate != null || endDate != null)) {
+            throw new GeneralException(GeneralErrorCode.INVALID_PARAMETER, "날짜 범위에는 CUSTOM 기간을 지정해주세요.");
+        }
+        LocalDate today = schedulePolicy.today();
+        Predicate<LocalDate> periodFilter = period == null ? date -> true : period.filter(today, startDate, endDate);
         JobApplicationSort effectiveSort = sort == null ? JobApplicationSort.CREATED_ASC : sort;
         List<JobApplication> cards = applications.findBoard(user.getId(), searchPattern(query), favoritesOnly, selectedStage);
         Map<Long, Long> counts = cards.isEmpty() ? Map.of() : essays.countActiveByUser(user.getId()).stream()
                 .collect(Collectors.toMap(JobApplicationEssayRepository.Count::getJobApplicationId,
                         JobApplicationEssayRepository.Count::getQuestionCount));
-        LocalDate today = schedulePolicy.today();
         Map<Long, JobApplicationScheduleBadgeResponse> badges = cards.stream().collect(
                 Collectors.toMap(JobApplication::getId, card -> schedulePolicy.badge(card, today)));
         Comparator<JobApplication> comparator = switch (effectiveSort) {
@@ -74,7 +87,9 @@ public class JobApplicationBoardService {
         List<JobApplicationBoardResponse.Column> columns = Arrays.stream(JobApplicationStage.values())
                 .map(stage -> {
                     List<JobApplicationCardResponse> items = cards.stream()
-                            .filter(card -> card.getStage() == stage).sorted(comparator)
+                            .filter(card -> card.getStage() == stage)
+                            .filter(card -> periodFilter.test(badges.get(card.getId()).date()))
+                            .sorted(comparator)
                             .map(card -> JobApplicationCardResponse.from(card, counts.getOrDefault(card.getId(), 0L),
                                     badges.get(card.getId())))
                             .toList();
