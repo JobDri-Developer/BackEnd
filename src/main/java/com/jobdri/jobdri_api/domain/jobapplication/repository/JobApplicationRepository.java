@@ -34,6 +34,27 @@ public interface JobApplicationRepository extends JpaRepository<JobApplication, 
                                    @Param("favoritesOnly") boolean favoritesOnly,
                                    @Param("stage") JobApplicationStage stage);
 
+    /** Returns scalar candidates so the home list can apply Korean title ordering before its limit. */
+    @Query("""
+            select ja.id as jobApplicationId, ja.companyName as companyName,
+                   ja.postingName as postingName, ja.jobTitle as jobTitle,
+                   ja.stage as stage, ja.deadlineAt as deadlineAt
+            from JobApplication ja
+            where ja.user.id = :userId and ja.archivedAt is null
+              and (ja.deadlineAt is null or ja.deadlineAt >= :todayStart)
+            """)
+    List<DeadlineRow> findUpcomingDeadlineCandidates(@Param("userId") Long userId,
+                                                    @Param("todayStart") java.time.LocalDateTime todayStart);
+
+    interface DeadlineRow {
+        Long getJobApplicationId();
+        String getCompanyName();
+        String getPostingName();
+        String getJobTitle();
+        JobApplicationStage getStage();
+        java.time.LocalDateTime getDeadlineAt();
+    }
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select ja from JobApplication ja

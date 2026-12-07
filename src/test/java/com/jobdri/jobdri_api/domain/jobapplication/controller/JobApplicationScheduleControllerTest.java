@@ -468,6 +468,105 @@ class JobApplicationScheduleControllerTest {
         }
     }
 
+    @Test
+    void homeDeadlinesLimitAfterOwnershipArchiveAndPastFiltersAndSortSameDayByName() throws Exception {
+        User owner = owner();
+        var today = LocalDate.of(2026, 12, 7);
+        long third = deadlineCard(owner, "다 당일", JobApplicationStage.INTERVIEW, today.atStartOfDay());
+        long first = deadlineCard(owner, "가 당일", JobApplicationStage.PLANNED, today.atTime(23, 59));
+        long second = deadlineCard(owner, "나 당일", JobApplicationStage.DOCUMENT, today.atTime(0, 1));
+        long future = deadlineCard(owner, "가 미래", JobApplicationStage.COMPLETED, today.plusDays(1).atStartOfDay());
+        deadlineCard(owner, "가 더 늦은 미래", JobApplicationStage.PLANNED, today.plusDays(2).atStartOfDay());
+        deadlineCard(owner, "가 미정", JobApplicationStage.PLANNED, null);
+        deadlineCard(owner, "가 지난 마감", JobApplicationStage.PLANNED, today.minusDays(1).atTime(23, 59));
+        long archived = deadlineCard(owner, "가 보관", JobApplicationStage.PLANNED, today.atStartOfDay());
+        applications.findById(archived).orElseThrow().archive(today.atStartOfDay());
+        deadlineCard(owner(), "가 타인", JobApplicationStage.PLANNED, today.atStartOfDay());
+        var before = applications.findById(first).orElseThrow();
+        int order = before.getStageOrder();
+        long revision = before.getContentRevision();
+        var result = homeDeadlines(owner);
+        assertThat(result.size()).isEqualTo(4);
+        assertThat(result.findValues("jobApplicationId").stream().map(JsonNode::asLong).toList())
+                .containsExactly(first, second, third, future);
+        assertThat(result.get(0).path("companyName").asText()).isEqualTo("나 기업");
+        assertThat(result.get(0).path("postingName").asText()).isEqualTo("가 당일");
+        assertThat(result.get(0).path("jobTitle").asText()).isEqualTo("개발자");
+        assertThat(result.get(1).path("stage").asText()).isEqualTo("DOCUMENT");
+        assertThat(result.get(1).path("deadlineBadge").path("code").asText()).isEqualTo("DEADLINE_TODAY");
+        assertThat(result.get(2).path("deadlineBadge").path("text").asText()).isEqualTo("D-Day");
+        assertThat(result.get(3).path("deadlineBadge").path("text").asText()).isEqualTo("D-1");
+        assertThat(applications.findById(first).orElseThrow().getStageOrder()).isEqualTo(order);
+        assertThat(applications.findById(first).orElseThrow().getContentRevision()).isEqualTo(revision);
+    }
+
+    @Test
+    void homeDeadlinesFillRemainingSlotsWithUnscheduledCardsAndReflectSavedDeadlineChanges() throws Exception {
+        User owner = owner();
+        var today = LocalDate.of(2026, 12, 7);
+        long missingThird = deadlineCard(owner, "다 미정", JobApplicationStage.PLANNED, null);
+        long missingFirst = deadlineCard(owner, "가 미정", JobApplicationStage.DOCUMENT, null);
+        long missingSecond = deadlineCard(owner, "나 미정", JobApplicationStage.INTERVIEW, null);
+        long later = deadlineCard(owner, "하 예정", JobApplicationStage.PLANNED, today.plusDays(2).atStartOfDay());
+        long sooner = deadlineCard(owner, "하 당일", JobApplicationStage.PLANNED, today.atStartOfDay());
+        var result = homeDeadlines(owner);
+        assertThat(result.findValues("jobApplicationId").stream().map(JsonNode::asLong).toList())
+                .containsExactly(sooner, later, missingFirst, missingSecond);
+        assertThat(result.get(2).path("deadlineAt").isNull()).isTrue();
+        assertThat(result.get(2).path("deadlineBadge").path("code").asText()).isEqualTo("DEADLINE_MISSING");
+        var current = detail(owner, missingThird);
+        save(owner, missingThird, current.path("revision").asLong(), null,
+                "{\"deadlineAt\":\"2026-12-08T18:00:00\"}");
+        assertThat(homeDeadlines(owner).findValues("jobApplicationId").stream().map(JsonNode::asLong).toList())
+                .containsExactly(sooner, missingThird, later, missingFirst);
+    }
+
+    @Test
+    void homeDeadlinesUseCompanyFallbackAndStableIdForTiedNamesWithoutSchedules() throws Exception {
+        User owner = owner();
+        long last = deadlineCard(owner, "다 공고", JobApplicationStage.PLANNED, null);
+        long blank = deadlineCard(owner, "임시", JobApplicationStage.PLANNED, null);
+        org.springframework.test.util.ReflectionTestUtils.setField(
+                applications.findById(blank).orElseThrow(), "postingName", " ");
+        long first = deadlineCard(owner, "가 공고", JobApplicationStage.PLANNED, null);
+        long tied = deadlineCard(owner, "가 공고", JobApplicationStage.PLANNED, null);
+        deadlineCard(owner, "라 공고", JobApplicationStage.PLANNED, null);
+        var result = homeDeadlines(owner);
+        assertThat(result.findValues("jobApplicationId").stream().map(JsonNode::asLong).toList())
+                .containsExactly(first, tied, blank, last);
+        assertThat(result.get(2).path("postingName").asText()).isEqualTo("나 기업");
+    }
+
+    @Test
+    void homeDeadlinesReturnEmptyArrayForNoEligibleCardsAndRequireAuthentication() throws Exception {
+        User owner = owner();
+        assertThat(homeDeadlines(owner).isEmpty()).isTrue();
+        deadlineCard(owner, "지난 마감", JobApplicationStage.PLANNED, LocalDate.of(2026, 12, 6).atTime(23, 59));
+        long archived = deadlineCard(owner, "보관", JobApplicationStage.PLANNED, null);
+        applications.findById(archived).orElseThrow().archive(LocalDate.of(2026, 12, 7).atStartOfDay());
+        deadlineCard(owner(), "타인", JobApplicationStage.PLANNED, LocalDate.of(2026, 12, 7).atStartOfDay());
+        assertThat(homeDeadlines(owner).isEmpty()).isTrue();
+        mvc.perform(get("/api/job-applications/upcoming-deadlines")).andExpect(status().isUnauthorized());
+    }
+
+    private long deadlineCard(User owner, String title, JobApplicationStage stage, java.time.LocalDateTime deadline)
+            throws Exception {
+        long id = sortCard(owner, title, stage, null, false);
+        applications.findById(id).orElseThrow().setDeadlineAt(deadline);
+        return id;
+    }
+
+    private JsonNode homeDeadlines(User owner) throws Exception {
+        em.flush();
+        em.clear();
+        var response = mvc.perform(get("/api/job-applications/upcoming-deadlines")
+                        .with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.isSuccess").value(true)).andReturn();
+        var result = mapper.readTree(response.getResponse().getContentAsString()).path("result");
+        assertThat(result.isArray()).isTrue();
+        return result;
+    }
+
     private long sortCard(User owner, String title, JobApplicationStage stage, LocalDate date, boolean favorite)
             throws Exception {
         var body = mapper.createObjectNode().put("companyName", "나 기업")
