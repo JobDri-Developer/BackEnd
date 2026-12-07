@@ -53,12 +53,12 @@ public class JobApplicationController {
     private final JobApplicationMockApplyService jobApplicationMockApplyService;
 
     /** Returns all four board columns, with cards restricted to the requested stage when supplied. */
-    @Operation(summary = "지원관리 칸반 조회", description = "활성 카드를 4개 열로 반환합니다. 검색, 즐겨찾기, 지원 단계 필터를 함께 적용할 수 있으며 count는 필터 적용 후 카드 수입니다. 기본 정렬은 MANUAL이며 CREATED_ASC·CREATED_DESC에서는 드래그를 비활성화합니다.")
+    @Operation(summary = "지원관리 칸반 조회", description = "활성 카드를 4개 열로 반환합니다. 검색, 즐겨찾기, 지원 단계 필터를 함께 적용할 수 있으며 count는 필터 적용 후 카드 수입니다. 기본 정렬은 CREATED_ASC(오래된 등록순)이며 CREATED_DESC·NAME_ASC·SCHEDULE_ASC를 지원합니다. 각 컬럼 안에서 정렬합니다.")
     @GetMapping("/board")
     public ApiResponse<JobApplicationBoardResponse> board(
             @AuthenticationPrincipal UserDetailsImpl userDetails,
             @RequestParam(defaultValue = "") String query,
-            @RequestParam(defaultValue = "MANUAL") JobApplicationSort sort,
+            @RequestParam(defaultValue = "CREATED_ASC") JobApplicationSort sort,
             @RequestParam(defaultValue = "false") boolean favoritesOnly,
             @RequestParam(required = false) JobApplicationStage stage
     ) {
