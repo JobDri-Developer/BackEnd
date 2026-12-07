@@ -16,6 +16,8 @@ import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationRe
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationStage;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationArchiveService;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationBoardService;
+import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationDeadlineService;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationDeadlineResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationDetailService;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationIngestService;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationMockApplyService;
@@ -42,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 
 @RestController
 @RequiredArgsConstructor
@@ -51,10 +54,20 @@ public class JobApplicationController {
     private final JobApplicationService jobApplicationService;
     private final UserService userService;
     private final JobApplicationBoardService jobApplicationBoardService;
+    private final JobApplicationDeadlineService jobApplicationDeadlineService;
     private final JobApplicationDetailService jobApplicationDetailService;
     private final JobApplicationArchiveService jobApplicationArchiveService;
     private final JobApplicationIngestService jobApplicationIngestService;
     private final JobApplicationMockApplyService jobApplicationMockApplyService;
+
+    @Operation(summary = "홈 마감 공고 조회", description = "본인의 활성 공고에서 오늘 이후 서류 마감일 순으로 최대 4개를 반환합니다. 같은 날짜는 이름순이며 마감일 없는 공고는 뒤에 배치합니다.")
+    @GetMapping("/upcoming-deadlines")
+    public ApiResponse<List<JobApplicationDeadlineResponse>> upcomingDeadlines(
+            @AuthenticationPrincipal UserDetailsImpl userDetails
+    ) {
+        return ApiResponse.onSuccess("홈 마감 공고 조회에 성공했습니다.",
+                jobApplicationDeadlineService.getUpcoming(validateAuthenticatedUser(userDetails)));
+    }
 
     /** Returns all four board columns, with cards restricted to the requested stage when supplied. */
     @Operation(summary = "지원관리 칸반 조회", description = "활성 카드를 4개 열로 반환합니다. 검색, 즐겨찾기, 지원 단계와 기간 필터를 함께 적용할 수 있으며 count는 필터 적용 후 카드 수입니다. 기본 정렬은 CREATED_ASC(오래된 등록순)이며 CREATED_DESC·NAME_ASC·SCHEDULE_ASC를 지원합니다. 각 컬럼 안에서 정렬합니다.")

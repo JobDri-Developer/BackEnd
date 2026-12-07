@@ -123,3 +123,26 @@ GET /api/job-applications/board?period=UNSCHEDULED&sort=NAME_ASC
 
 기준은 [Figma 기간 필터](https://www.figma.com/design/WWLdnxNs9Gv4wpNWEFZI6z?node-id=443-2091)와
 [직접 선택](https://www.figma.com/design/WWLdnxNs9Gv4wpNWEFZI6z?node-id=497-3495)이다.
+
+## 홈 서류 마감 목록 (#392)
+
+`GET /api/job-applications/upcoming-deadlines`는 로그인 사용자의 보관하지 않은 공고 중
+서울 기준 오늘 이후의 서류 마감 공고와 마감일 없는 공고를 최대 4개 반환한다.
+지원 단계에 관계없이 deadlineAt만 사용하며, 하루의 시각이 이미 지났어도 같은 날짜면 포함한다.
+
+이번 구현에서는 홈의 다가오는 목록 성격에 따라 오늘보다 이전인 마감일을 제외했다.
+정렬 순서는 마감 날짜 오름차순 → 같은 날짜의 표시 제목 가나다순 → 카드 ID 오름차순이다.
+일정 없는 공고는 마지막에서 제목·ID순으로 정렬하고, 날짜 있는 공고가 4개보다 적으면
+남은 자리를 채운다. 표시 제목은 공고명이 비어 있으면 회사명을 사용한다.
+
+정렬·소유권·보관·지난 날짜 제외를 적용한 뒤 4개를 선택한다. 제목의 한국어 Collator 비교가
+전체 후보에 적용되도록 스칼라 후보를 조회한 뒤 애플리케이션에서 정렬·제한한다.
+
+응답은 공통 ApiResponse.result의 배열이며 대상이 없으면 빈 배열이다.
+각 항목은 jobApplicationId, companyName, postingName(표시 제목), jobTitle, stage, deadlineAt과
+deadlineBadge를 포함한다. deadlineBadge는 #403 서류 마감 배지 계산을 재사용한다.
+오늘은 D-Day, 미래는 D-n, 마감일 없음은 기한 미정으로 표시한다.
+홈의 deadlineBadge는 다른 단계의 면접·결과 배지와 독립적으로 서류 마감만 표현한다.
+
+조회는 일정·revision·stageOrder를 변경하지 않는다. 인증 없이 호출하면 401이다.
+최대 개수는 4개로 고정되며 요청 파라미터로 변경하지 않는다.

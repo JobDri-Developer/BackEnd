@@ -11,6 +11,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
@@ -38,7 +39,7 @@ public class JobApplicationSchedulePolicy {
 
     public JobApplicationScheduleBadgeResponse badge(JobApplication application, LocalDate today) {
         return switch (application.getStage()) {
-            case PLANNED -> deadline(application, today);
+            case PLANNED -> deadlineBadge(application.getDeadlineAt(), today);
             case DOCUMENT -> dated(Code.APPLIED, Code.APPLIED_DATE_MISSING,
                     application.getAppliedOn(), today, "지원 완료", false);
             case INTERVIEW -> interview(application, today);
@@ -46,12 +47,12 @@ public class JobApplicationSchedulePolicy {
         };
     }
 
-    private JobApplicationScheduleBadgeResponse deadline(JobApplication application, LocalDate today) {
-        if (application.getDeadlineAt() == null) {
+    public JobApplicationScheduleBadgeResponse deadlineBadge(LocalDateTime deadlineAt, LocalDate today) {
+        if (deadlineAt == null) {
             return new JobApplicationScheduleBadgeResponse(Code.DEADLINE_MISSING, "기한 미정",
                     null, null, null, null, false);
         }
-        LocalDate date = application.getDeadlineAt().toLocalDate();
+        LocalDate date = deadlineAt.toLocalDate();
         long days = ChronoUnit.DAYS.between(today, date);
         Code code = days < 0 ? Code.DEADLINE_PASSED : days == 0 ? Code.DEADLINE_TODAY : Code.DEADLINE_UPCOMING;
         String text = days < 0 ? "마감 지남" : days == 0 ? "D-Day" : "D-" + days;
