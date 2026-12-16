@@ -9,12 +9,14 @@ import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplication;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplicationTask;
 import com.jobdri.jobdri_api.domain.jobapplication.repository.JobApplicationRepository;
 import com.jobdri.jobdri_api.domain.jobapplication.repository.JobApplicationTaskRepository;
+import com.jobdri.jobdri_api.domain.jobapplication.repository.JobApplicationTaskRepository.HomeCandidate;
 import com.jobdri.jobdri_api.domain.user.entity.User;
 import com.jobdri.jobdri_api.domain.user.service.UserService;
 import com.jobdri.jobdri_api.global.apiPayload.code.GeneralErrorCode;
 import com.jobdri.jobdri_api.global.apiPayload.exception.GeneralException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Collator;
@@ -49,22 +51,27 @@ public class JobApplicationTaskService {
     }
 
     /** Home shows incomplete tasks unless the completed tab is selected. */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public List<JobApplicationHomeTaskResponse> listHome(User user, JobApplicationTaskFilter filter) {
         Long userId = userService.validateUser(user).getId();
-        boolean completed = filter == JobApplicationTaskFilter.COMPLETED;
-        LocalDate today = today();
-        Comparator<JobApplicationHomeTaskResponse> order = completed
-                ? Comparator.comparing(JobApplicationHomeTaskResponse::completedAt,
-                        Comparator.nullsFirst(Comparator.naturalOrder()))
-                    .thenComparing(JobApplicationHomeTaskResponse::taskId, Comparator.reverseOrder())
-                : Comparator.comparing(JobApplicationHomeTaskResponse::dueDate,
-                        Comparator.nullsLast(Comparator.naturalOrder()))
-                    .thenComparing(JobApplicationHomeTaskResponse::title, Collator.getInstance(Locale.KOREAN))
-                    .thenComparing(JobApplicationHomeTaskResponse::taskId);
-        return tasks.findSummaries(userId, completed).stream()
-                .filter(task -> filter.matches(task.completed(), task.dueDate(), today))
+        if (filter == JobApplicationTaskFilter.COMPLETED) {
+            return tasks.findCompletedHome(userId, HOME_LIMIT);
+        }
+
+        var order = Comparator.comparing(HomeCandidate::getDueDate, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(HomeCandidate::getTitle, Collator.getInstance(Locale.KOREAN))
+                .thenComparing(HomeCandidate::getId);
+        List<Long> ids = tasks.findHomeCandidates(userId, today(), filter == JobApplicationTaskFilter.TODAY,
+                        filter == JobApplicationTaskFilter.UPCOMING, HOME_LIMIT).stream()
                 .sorted(order)
                 .limit(HOME_LIMIT)
+                .map(HomeCandidate::getId)
+                .toList();
+        if (ids.isEmpty()) {
+            return List.of();
+        }
+        return tasks.findHomeSummaries(userId, ids).stream()
+                .sorted(Comparator.comparingInt(task -> ids.indexOf(task.taskId())))
                 .toList();
     }
 

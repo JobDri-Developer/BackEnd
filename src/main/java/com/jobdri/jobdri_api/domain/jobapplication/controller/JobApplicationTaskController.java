@@ -27,7 +27,7 @@ public class JobApplicationTaskController {
 
     /** Returns incomplete task summaries across the authenticated user's cards. */
     @GetMapping("/tasks/incomplete")
-    @Operation(summary = "보관 공고를 제외한 내 미완료 할 일 조회")
+    @Operation(summary = "보관 공고를 포함한 내 미완료 할 일 조회")
     public ApiResponse<List<JobApplicationIncompleteTaskResponse>> listIncomplete(
             @AuthenticationPrincipal UserDetailsImpl principal) {
         return ApiResponse.onSuccess("미완료 할 일 목록 조회에 성공했습니다.", service.listIncomplete(user(principal)));
