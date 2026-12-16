@@ -456,7 +456,7 @@ class MockApplyServiceTest {
 
     @Test
     @DisplayName("최근 모의 서류 지원은 updatedAt 최신순으로 최대 5개 조회한다")
-    void getRecentMockApplies() {
+    void getRecentMockApplies() throws Exception {
         User user = saveUser("recent@example.com");
         User otherUser = saveUser("recent-other@example.com");
         JobPosting posting = saveJobPosting(user, "백엔드 개발");
@@ -485,6 +485,13 @@ class MockApplyServiceTest {
                         createdIds.get(2),
                         createdIds.get(1)
                 );
+
+        mvc.perform(get("/api/mock-applies/me/recent").with(user(new UserDetailsImpl(user)))
+                        .param("draftsOnly", "true").param("limit", "4"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.length()").value(4))
+                .andExpect(jsonPath("$.result[0].mockApplyId").value(createdIds.get(5)))
+                .andExpect(jsonPath("$.result[3].mockApplyId").value(createdIds.get(2)));
     }
 
     /** Checks the home draft contract and compatibility with the sidebar query. */

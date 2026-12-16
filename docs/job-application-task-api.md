@@ -47,6 +47,21 @@ POST와 PUT 요청 예시
 
 ## 사용자 전체 미완료 할 일 조회
 
-`GET /api/job-applications/tasks/incomplete`는 로그인 사용자의 보관하지 않은 공고에서 미완료 할 일을 조회한다. 응답의 `result`는 배열이며 대상이 없으면 `[]`다. 각 항목에는 `taskId`, `jobApplicationId`, `postingName`, `companyName`, `title`, `dueDate`, `completedChecklistCount`, `totalChecklistCount`가 포함된다. 체크리스트가 비어 있으면 두 건수는 모두 0이다.
+`GET /api/job-applications/tasks/incomplete`는 로그인 사용자의 보관 공고를 포함한 모든 공고에서 미완료 할 일을 조회한다. 응답의 `result`는 배열이며 대상이 없으면 `[]`다. 각 항목에는 `taskId`, `jobApplicationId`, `postingName`, `companyName`, `title`, `dueDate`, `completedChecklistCount`, `totalChecklistCount`가 포함된다. 체크리스트가 비어 있으면 두 건수는 모두 0이다.
 
-기한과 관계없이 전체를 반환한다. 홈 표시 순서와 개수 제한은 #413 범위다. 완료 처리는 기존 공고별 API를 사용한다.
+기한과 관계없이 전체를 반환한다. 홈 목록은 아래 별도 경로를 사용한다. 완료 처리는 기존 공고별 API를 사용한다.
+
+## 홈 카드 (#413)
+
+홈은 섹션별로 조회한다. 할 일 필터를 바꾸거나 완료를 처리한 뒤에는 할 일 목록만 다시 요청한다.
+
+- `GET /api/job-applications/tasks/home?filter=ALL`은 본인의 보관하지 않은 공고에서 필터 적용 후 최대 4건을 반환한다. 결과가 없으면 `result`는 빈 배열이다.
+- 홈의 기본값인 `ALL`은 미완료 전체다. `TODAY`와 `UPCOMING`은 노트와 같은 서울 날짜 기준이다. 지난 기한부터 날짜 오름차순, 같은 날짜는 할 일 제목 가나다순, 동률은 ID 오름차순이다. 기한 없는 항목은 뒤에 둔다.
+- `COMPLETED`는 완료만 노트의 완료 순서로 반환한다. 응답은 미완료 요약 필드에 `completed`를 추가하고 빈 공고명은 회사명으로 표시한다. 체크박스는 응답의 두 ID로 기존 `PATCH /api/job-applications/{jobApplicationId}/tasks/{taskId}/completion`을 호출한다.
+- 최근 임시저장은 `GET /api/mock-applies/me/recent?draftsOnly=true&limit=4`로 조회한다. 수정일과 ID 내림차순이며 이어쓰기는 `resumePath`를 사용한다. 마감 목록은 #392의 `GET /api/job-applications/upcoming-deadlines`를 유지한다.
+
+### 홈 조회와 배포 호환성
+
+- 미완료 홈 조회는 날짜 필터를 적용한 뒤 네 번째 기한과 동률인 후보까지 ID·기한·제목을 읽는다. 같은 기한의 제목을 Java 한국어 Collator로 정렬한 뒤 최대 4건만 체크리스트를 집계한다. 기한이 모두 같거나 모두 없으면 후보는 전체가 될 수 있다.
+- PostgreSQL 14 이상에서 완료 시각 열을 추가한 다음 `V202612171200__sync_task_completion_time.sql`을 적용한다. dev·prod의 `schema.sql`에도 같은 트리거가 있다. 구버전과 혼용하거나 롤백할 때도 열과 트리거를 유지한다.
+- 구버전이 완료 여부만 바꾸면 DB가 완료 시각을 기록하거나 지운다. 같은 상태 재요청은 시각을 유지한다. 설치 전에 누락되거나 잘못 기록된 시각은 소급 복구하지 않는다.
