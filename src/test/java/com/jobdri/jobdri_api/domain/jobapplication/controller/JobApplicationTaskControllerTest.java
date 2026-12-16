@@ -363,6 +363,58 @@ class JobApplicationTaskControllerTest {
         mvc.perform(get(INCOMPLETE_TASKS)).andExpect(status().isUnauthorized());
     }
 
+    /** Applies ownership, tab selection and Korean ordering before the home limit. */
+    @Test
+    void listsHomeTasksAcrossActiveCards() throws Exception {
+        String home = "/api/job-applications/tasks/home";
+        User owner = owner();
+        var principal = new UserDetailsImpl(owner);
+        mvc.perform(get(home)).andExpect(status().isUnauthorized());
+        mvc.perform(get(home).with(user(principal))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").isEmpty());
+        long card = application(owner);
+        long other = application(owner);
+        long archived = application(owner);
+        User foreign = owner();
+        String early = "{\"title\":\"제외\",\"dueDate\":\"2026-01-01\"}";
+        createTask(foreign, application(foreign), early);
+        createTask(owner, archived, early);
+        applications.findById(archived).orElseThrow().archive(LocalDateTime.now(clock));
+        long done = createTask(owner, card, early);
+        complete(owner, card, done, true);
+        createTask(owner, card, TITLE_ONLY);
+        createTask(owner, card, "{\"title\":\"다음\",\"dueDate\":\"2026-12-17\"}");
+        createTask(owner, card, "{\"title\":\"내일\",\"dueDate\":\"2026-12-16\"}");
+        createTask(owner, card, "{\"title\":\"나\",\"dueDate\":\"2026-12-15\"}");
+        long first = createTask(owner, other, """
+                {"title":"가","dueDate":"2026-12-15","checklistItems":[{"content":"확인","completed":true}]}
+                """);
+        createTask(owner, card, "{\"title\":\"어제\",\"dueDate\":\"2026-12-14\"}");
+        flushAndClear();
+
+        jdbc.update("update job_applications set posting_name = ' ' where id = ?", other);
+        mvc.perform(get(home).with(user(principal))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result[1].postingName").value("Company"))
+                .andExpect(jsonPath("$.result[*].title").value(is(List.of("어제", "가", "나", "내일"))))
+                .andExpect(jsonPath("$.result[1].jobApplicationId").value(other))
+                .andExpect(jsonPath("$.result[1].taskId").value(first))
+                .andExpect(jsonPath("$.result[1].completedChecklistCount").value(1))
+                .andExpect(jsonPath("$.result[1].totalChecklistCount").value(1))
+                .andExpect(jsonPath("$.result[1].completed").value(false));
+        mvc.perform(get(home).param("filter", "UPCOMING").with(user(principal)))
+                .andExpect(jsonPath("$.result[*].title").value(is(List.of("내일", "다음", "Prepare application"))));
+        mvc.perform(get(home).param("filter", "COMPLETED").with(user(principal)))
+                .andExpect(jsonPath("$.result.length()").value(1))
+                .andExpect(jsonPath("$.result[0].taskId").value(done))
+                .andExpect(jsonPath("$.result[0].completed").value(true));
+        mvc.perform(get(INCOMPLETE_TASKS).with(user(principal)))
+                .andExpect(jsonPath("$.result.length()").value(6));
+        now = now.plusSeconds(1);
+        complete(owner, other, first, true);
+        mvc.perform(get(home).param("filter", "TODAY").with(user(principal)))
+                .andExpect(jsonPath("$.result[*].title").value(is(List.of("어제", "나"))));
+    }
+
     /** Checks the date boundary, note order, retry and restoration after unchecking. */
     @Test
     void filtersTasksAndRestoresRegistrationPosition() throws Exception {

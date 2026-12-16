@@ -2,6 +2,7 @@ package com.jobdri.jobdri_api.domain.jobapplication.service;
 
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskFilter;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskRequest;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationHomeTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationIncompleteTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.entity.JobApplication;
@@ -16,16 +17,20 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.text.Collator;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 
 @Service
 @RequiredArgsConstructor
 @Transactional(readOnly = true)
 public class JobApplicationTaskService {
+    private static final int HOME_LIMIT = 4;
+
     private final JobApplicationRepository applications;
     private final JobApplicationTaskRepository tasks;
     private final UserService userService;
@@ -38,13 +43,35 @@ public class JobApplicationTaskService {
 
     /** Lists the authenticated user's incomplete tasks across their cards. */
     public List<JobApplicationIncompleteTaskResponse> listIncomplete(User user) {
-        return tasks.findIncompleteByUserId(userService.validateUser(user).getId());
+        return tasks.findSummaries(userService.validateUser(user).getId(), false).stream()
+                .map(JobApplicationHomeTaskResponse::toIncomplete)
+                .toList();
+    }
+
+    /** Home shows incomplete tasks unless the completed tab is selected. */
+    public List<JobApplicationHomeTaskResponse> listHome(User user, JobApplicationTaskFilter filter) {
+        Long userId = userService.validateUser(user).getId();
+        boolean completed = filter == JobApplicationTaskFilter.COMPLETED;
+        LocalDate today = today();
+        Comparator<JobApplicationHomeTaskResponse> order = completed
+                ? Comparator.comparing(JobApplicationHomeTaskResponse::completedAt,
+                        Comparator.nullsFirst(Comparator.naturalOrder()))
+                    .thenComparing(JobApplicationHomeTaskResponse::taskId, Comparator.reverseOrder())
+                : Comparator.comparing(JobApplicationHomeTaskResponse::dueDate,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                    .thenComparing(JobApplicationHomeTaskResponse::title, Collator.getInstance(Locale.KOREAN))
+                    .thenComparing(JobApplicationHomeTaskResponse::taskId);
+        return tasks.findSummaries(userId, completed).stream()
+                .filter(task -> filter.matches(task.completed(), task.dueDate(), today))
+                .sorted(order)
+                .limit(HOME_LIMIT)
+                .toList();
     }
 
     /** Lists an owned card's tasks in note panel order. */
     public List<JobApplicationTaskResponse> list(User user, Long applicationId, JobApplicationTaskFilter filter) {
         requireOwnedApplication(user, applicationId, false);
-        LocalDate today = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")));
+        LocalDate today = today();
         return tasks.findAllByJobApplicationId(applicationId).stream()
                 .filter(task -> filter.matches(task.isCompleted(), task.getDueDate(), today))
                 .sorted(NOTE_ORDER)
@@ -91,6 +118,10 @@ public class JobApplicationTaskService {
     public void delete(User user, Long applicationId, Long taskId) {
         requireOwnedApplication(user, applicationId, true);
         tasks.delete(findTask(applicationId, taskId));
+    }
+
+    private LocalDate today() {
+        return LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")));
     }
 
     /** Checks card ownership and acquires the card write lock for mutations. */

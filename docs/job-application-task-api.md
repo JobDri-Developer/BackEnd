@@ -49,4 +49,13 @@ POST와 PUT 요청 예시
 
 `GET /api/job-applications/tasks/incomplete`는 로그인 사용자의 보관하지 않은 공고에서 미완료 할 일을 조회한다. 응답의 `result`는 배열이며 대상이 없으면 `[]`다. 각 항목에는 `taskId`, `jobApplicationId`, `postingName`, `companyName`, `title`, `dueDate`, `completedChecklistCount`, `totalChecklistCount`가 포함된다. 체크리스트가 비어 있으면 두 건수는 모두 0이다.
 
-기한과 관계없이 전체를 반환한다. 홈 표시 순서와 개수 제한은 #413 범위다. 완료 처리는 기존 공고별 API를 사용한다.
+기한과 관계없이 전체를 반환한다. 홈 목록은 아래 별도 경로를 사용한다. 완료 처리는 기존 공고별 API를 사용한다.
+
+## 홈 카드 (#413)
+
+홈은 섹션별로 조회한다. 할 일 필터를 바꾸거나 완료를 처리한 뒤에는 할 일 목록만 다시 요청한다.
+
+- `GET /api/job-applications/tasks/home?filter=ALL`은 본인의 보관하지 않은 공고에서 필터 적용 후 최대 4건을 반환한다. 결과가 없으면 `result`는 빈 배열이다.
+- 홈의 기본값인 `ALL`은 미완료 전체다. `TODAY`와 `UPCOMING`은 노트와 같은 서울 날짜 기준이다. 지난 기한부터 날짜 오름차순, 같은 날짜는 할 일 제목 가나다순, 동률은 ID 오름차순이다. 기한 없는 항목은 뒤에 둔다.
+- `COMPLETED`는 완료만 노트의 완료 순서로 반환한다. 응답은 미완료 요약 필드에 `completed`를 추가하고 빈 공고명은 회사명으로 표시한다. 체크박스는 응답의 두 ID로 기존 `PATCH /api/job-applications/{jobApplicationId}/tasks/{taskId}/completion`을 호출한다.
+- 최근 임시저장은 `GET /api/mock-applies/me/recent?draftsOnly=true&limit=4`로 조회한다. 수정일과 ID 내림차순이며 이어쓰기는 `resumePath`를 사용한다. 마감 목록은 #392의 `GET /api/job-applications/upcoming-deadlines`를 유지한다.

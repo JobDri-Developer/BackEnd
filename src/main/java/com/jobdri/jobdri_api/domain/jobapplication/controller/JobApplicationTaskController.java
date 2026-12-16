@@ -2,6 +2,7 @@ package com.jobdri.jobdri_api.domain.jobapplication.controller;
 
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskFilter;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskRequest;
+import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationHomeTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationIncompleteTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.service.JobApplicationTaskService;
@@ -30,6 +31,15 @@ public class JobApplicationTaskController {
     public ApiResponse<List<JobApplicationIncompleteTaskResponse>> listIncomplete(
             @AuthenticationPrincipal UserDetailsImpl principal) {
         return ApiResponse.onSuccess("미완료 할 일 목록 조회에 성공했습니다.", service.listIncomplete(user(principal)));
+    }
+
+    /** Returns the selected home tab across active cards. */
+    @GetMapping("/tasks/home")
+    @Operation(summary = "홈 할 일 최대 4개 조회", description = "ALL은 전체 미완료, COMPLETED는 완료 항목만 조회합니다.")
+    public ApiResponse<List<JobApplicationHomeTaskResponse>> listHome(
+            @AuthenticationPrincipal UserDetailsImpl principal,
+            @RequestParam(defaultValue = "ALL") JobApplicationTaskFilter filter) {
+        return ApiResponse.onSuccess("홈 할 일 조회에 성공했습니다.", service.listHome(user(principal), filter));
     }
 
     /** Lists tasks for the authenticated owner of the card. */
