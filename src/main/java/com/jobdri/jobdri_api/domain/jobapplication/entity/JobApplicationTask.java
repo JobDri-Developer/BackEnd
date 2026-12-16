@@ -7,6 +7,7 @@ import lombok.NoArgsConstructor;
 import org.hibernate.annotations.OnDelete;
 import org.hibernate.annotations.OnDeleteAction;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -37,6 +38,8 @@ public class JobApplicationTask {
     @Column(nullable = false)
     private boolean completed;
 
+    private Instant completedAt;
+
     @ElementCollection
     @CollectionTable(name = "job_application_task_checklist_items",
             joinColumns = @JoinColumn(name = "task_id", nullable = false))
@@ -63,7 +66,11 @@ public class JobApplicationTask {
     }
 
     /** Sets task completion independently of checklist progress. */
-    public void setCompleted(boolean completed) {
+    public void setCompleted(boolean completed, Instant now) {
+        if (this.completed == completed) {
+            return;
+        }
+        this.completedAt = completed ? now : null;
         this.completed = completed;
     }
 

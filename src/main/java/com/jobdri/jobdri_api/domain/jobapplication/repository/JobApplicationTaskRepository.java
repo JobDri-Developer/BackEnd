@@ -20,14 +20,14 @@ public interface JobApplicationTaskRepository extends JpaRepository<JobApplicati
             from JobApplicationTask task
             join task.jobApplication application
             left join task.checklistItems item
-            where application.user.id = :userId and task.completed = false
+            where application.user.id = :userId and application.archivedAt is null and task.completed = false
             group by task.id, application.id, application.postingName, application.companyName, task.title, task.dueDate
             """)
     List<JobApplicationIncompleteTaskResponse> findIncompleteByUserId(@Param("userId") Long userId);
 
-    /** Fetches an application's tasks and their checklists together in registration order. */
+    /** Fetches an application's tasks and their checklists together. */
     @EntityGraph(attributePaths = "checklistItems")
-    List<JobApplicationTask> findAllByJobApplicationIdOrderByIdAsc(Long jobApplicationId);
+    List<JobApplicationTask> findAllByJobApplicationId(Long jobApplicationId);
 
     /** Looks up a task only within the given application. */
     Optional<JobApplicationTask> findByIdAndJobApplicationId(Long id, Long jobApplicationId);

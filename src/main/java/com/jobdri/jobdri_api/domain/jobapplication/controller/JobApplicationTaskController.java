@@ -1,5 +1,6 @@
 package com.jobdri.jobdri_api.domain.jobapplication.controller;
 
+import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskFilter;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationIncompleteTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationTaskResponse;
@@ -25,7 +26,7 @@ public class JobApplicationTaskController {
 
     /** Returns incomplete task summaries across the authenticated user's cards. */
     @GetMapping("/tasks/incomplete")
-    @Operation(summary = "내 전체 미완료 할 일 조회")
+    @Operation(summary = "보관 공고를 제외한 내 미완료 할 일 조회")
     public ApiResponse<List<JobApplicationIncompleteTaskResponse>> listIncomplete(
             @AuthenticationPrincipal UserDetailsImpl principal) {
         return ApiResponse.onSuccess("미완료 할 일 목록 조회에 성공했습니다.", service.listIncomplete(user(principal)));
@@ -35,8 +36,9 @@ public class JobApplicationTaskController {
     @GetMapping("/{jobApplicationId}/tasks")
     @Operation(summary = "공고별 할 일 목록 조회")
     public ApiResponse<List<JobApplicationTaskResponse>> list(
-            @AuthenticationPrincipal UserDetailsImpl principal, @PathVariable Long jobApplicationId) {
-        return ApiResponse.onSuccess("할 일 목록 조회에 성공했습니다.", service.list(user(principal), jobApplicationId));
+            @AuthenticationPrincipal UserDetailsImpl principal, @PathVariable Long jobApplicationId,
+            @RequestParam(defaultValue = "ALL") JobApplicationTaskFilter filter) {
+        return ApiResponse.onSuccess("할 일 목록 조회에 성공했습니다.", service.list(user(principal), jobApplicationId, filter));
     }
 
     /** Reads a task scoped to the card in the request path. */

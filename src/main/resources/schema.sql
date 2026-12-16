@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS job_application_tasks (
     completed BOOLEAN NOT NULL
 );
 
+ALTER TABLE job_application_tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP WITH TIME ZONE;
+
 CREATE INDEX IF NOT EXISTS idx_job_application_tasks_application
     ON job_application_tasks (job_application_id, id);
 

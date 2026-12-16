@@ -10,6 +10,7 @@ import com.jobdri.jobdri_api.domain.user.entity.User;
 import com.jobdri.jobdri_api.domain.user.repository.UserRepository;
 import com.jobdri.jobdri_api.global.security.UserDetailsImpl;
 import jakarta.persistence.EntityManager;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,6 +23,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -29,6 +31,11 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -42,6 +49,7 @@ import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -59,6 +67,19 @@ class JobApplicationTaskControllerTest {
     private static final String TITLE_ONLY = """
             {"title":"Prepare application"}
             """;
+
+    @MockitoBean Clock clock;
+    private Instant now;
+
+    /** Starts every test at Seoul noon, including requests handled by the service. */
+    @BeforeEach
+    void resetClock() {
+        ZoneId seoul = ZoneId.of("Asia/Seoul");
+        now = LocalDateTime.of(2026, 12, 15, 12, 0).atZone(seoul).toInstant();
+        when(clock.getZone()).thenReturn(seoul);
+        when(clock.withZone(seoul)).thenReturn(clock);
+        when(clock.instant()).thenAnswer(invocation -> now);
+    }
 
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper objectMapper;
@@ -340,6 +361,80 @@ class JobApplicationTaskControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value(is(List.of())));
         mvc.perform(get(INCOMPLETE_TASKS)).andExpect(status().isUnauthorized());
+    }
+
+    /** Checks the date boundary, note order, retry and restoration after unchecking. */
+    @Test
+    void filtersTasksAndRestoresRegistrationPosition() throws Exception {
+        User owner = owner();
+        long card = application(owner);
+        LocalDate today = LocalDate.now(clock);
+        String dated = "{\"title\":\"Task\",\"dueDate\":\"%s\"}";
+        long overdue = createTask(owner, card, dated.formatted(today.minusDays(1)));
+        long current = createTask(owner, card, dated.formatted(today));
+        long future = createTask(owner, card, dated.formatted(today.plusDays(1)));
+        long undated = createTask(owner, card, TITLE_ONLY);
+        assertTasks(owner, card, null, undated, future, current, overdue);
+        assertTasks(owner, card, "TODAY", current, overdue);
+        assertTasks(owner, card, "UPCOMING", undated, future);
+        assertTasks(owner, card, "COMPLETED");
+
+        complete(owner, card, current, true);
+        var firstCompletion = tasks.findById(current).orElseThrow().getCompletedAt();
+        assertThat(firstCompletion).isEqualTo(now);
+        now = now.plusSeconds(1);
+        complete(owner, card, undated, true);
+        now = now.plusSeconds(1);
+        complete(owner, card, current, true);
+        assertThat(tasks.findById(current).orElseThrow().getCompletedAt()).isEqualTo(firstCompletion);
+        assertTasks(owner, card, "ALL", future, overdue, current, undated);
+        assertTasks(owner, card, "COMPLETED", current, undated);
+        assertTasks(owner, card, "TODAY", overdue);
+        assertTasks(owner, card, "UPCOMING", future);
+        now = now.plusSeconds(1);
+        complete(owner, card, current, false);
+        assertThat(tasks.findById(current).orElseThrow().getCompletedAt()).isNull();
+        assertTasks(owner, card, null, future, current, overdue, undated);
+        now = now.plusSeconds(1);
+        complete(owner, card, current, true);
+        assertTasks(owner, card, "COMPLETED", undated, current);
+        mvc.perform(get(TASKS, card).param("filter", "INVALID").with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** Keeps archived notes accessible only to their owner and out of the home list. */
+    @Test
+    void excludesArchivedTasksFromHomeButKeepsDetail() throws Exception {
+        User owner = owner();
+        long card = application(owner);
+        long task = createTask(owner, card, TITLE_ONLY);
+        applications.findById(card).orElseThrow().archive(LocalDateTime.now(clock));
+        assertTasks(owner, card, "UPCOMING", task);
+        mvc.perform(get(TASKS, card).param("filter", "UPCOMING").with(user(new UserDetailsImpl(owner()))))
+                .andExpect(status().isForbidden());
+        mvc.perform(get(INCOMPLETE_TASKS).with(user(new UserDetailsImpl(owner))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result").isEmpty());
+    }
+
+    /** Reloads persisted completion state after each transition. */
+    private void complete(User owner, long card, long id, boolean completed) throws Exception {
+        mvc.perform(json(patch(COMPLETION, card, id), owner, "{\"completed\":" + completed + "}"))
+                .andExpect(status().isOk());
+        flushAndClear();
+    }
+
+    /** Compares all returned task identifiers in display order. */
+    private void assertTasks(User owner, long card, String filter, long... ids) throws Exception {
+        flushAndClear();
+        var request = get(TASKS, card).with(user(new UserDetailsImpl(owner)));
+        if (filter != null) {
+            request.param("filter", filter);
+        }
+        var result = mvc.perform(request).andExpect(status().isOk())
+                .andExpect(jsonPath("$.result.length()").value(ids.length));
+        for (int i = 0; i < ids.length; i++) {
+            result.andExpect(jsonPath("$.result[%d].taskId", i).value(ids[i]));
+        }
     }
 
     /** Creates a task through the API and extracts its identifier for subsequent requests. */

@@ -1,0 +1,1 @@
+ALTER TABLE job_application_tasks ADD COLUMN IF NOT EXISTS completed_at TIMESTAMP WITH TIME ZONE;

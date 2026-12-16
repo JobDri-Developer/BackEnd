@@ -1,5 +1,6 @@
 package com.jobdri.jobdri_api.domain.jobapplication.service;
 
+import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskFilter;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.request.JobApplicationTaskRequest;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationIncompleteTaskResponse;
 import com.jobdri.jobdri_api.domain.jobapplication.dto.response.JobApplicationTaskResponse;
@@ -15,6 +16,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.Comparator;
 import java.util.List;
 
 @Service
@@ -24,16 +29,25 @@ public class JobApplicationTaskService {
     private final JobApplicationRepository applications;
     private final JobApplicationTaskRepository tasks;
     private final UserService userService;
+    private final Clock clock;
+
+    private static final Comparator<JobApplicationTask> NOTE_ORDER = Comparator
+            .comparing(JobApplicationTask::isCompleted)
+            .thenComparing(JobApplicationTask::getCompletedAt, Comparator.nullsFirst(Comparator.naturalOrder()))
+            .thenComparing(JobApplicationTask::getId, Comparator.reverseOrder());
 
     /** Lists the authenticated user's incomplete tasks across their cards. */
     public List<JobApplicationIncompleteTaskResponse> listIncomplete(User user) {
         return tasks.findIncompleteByUserId(userService.validateUser(user).getId());
     }
 
-    /** Lists an owned card's tasks in registration order. */
-    public List<JobApplicationTaskResponse> list(User user, Long applicationId) {
+    /** Lists an owned card's tasks in note panel order. */
+    public List<JobApplicationTaskResponse> list(User user, Long applicationId, JobApplicationTaskFilter filter) {
         requireOwnedApplication(user, applicationId, false);
-        return tasks.findAllByJobApplicationIdOrderByIdAsc(applicationId).stream()
+        LocalDate today = LocalDate.now(clock.withZone(ZoneId.of("Asia/Seoul")));
+        return tasks.findAllByJobApplicationId(applicationId).stream()
+                .filter(task -> filter.matches(task.isCompleted(), task.getDueDate(), today))
+                .sorted(NOTE_ORDER)
                 .map(JobApplicationTaskResponse::from)
                 .toList();
     }
@@ -68,7 +82,7 @@ public class JobApplicationTaskService {
     public JobApplicationTaskResponse setCompleted(User user, Long applicationId, Long taskId, boolean completed) {
         requireOwnedApplication(user, applicationId, true);
         JobApplicationTask task = findTask(applicationId, taskId);
-        task.setCompleted(completed);
+        task.setCompleted(completed, clock.instant());
         return JobApplicationTaskResponse.from(task);
     }
 
